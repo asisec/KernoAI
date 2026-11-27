@@ -15,3 +15,5 @@ sudo
 nano
 vim
 htop
+zsh
+grml-zsh-config
