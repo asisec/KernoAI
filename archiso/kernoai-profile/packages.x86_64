@@ -7,7 +7,6 @@ syslinux
 grub
 efibootmgr
 edk2-shell
-llama.cpp
 curl
 networkmanager
 pciutils

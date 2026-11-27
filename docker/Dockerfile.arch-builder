@@ -1,10 +1,11 @@
 FROM archlinux:latest
 
-# Update system and install archiso + kernel build toolchain
+# Update system and install archiso + kernel build toolchain + cmake for llama.cpp
 RUN pacman -Syu --noconfirm && \
     pacman -S --noconfirm \
       archiso \
       base-devel \
+      cmake \
       linux \
       linux-headers \
       git \
@@ -13,5 +14,13 @@ RUN pacman -Syu --noconfirm && \
       edk2-ovmf \
       squashfs-tools && \
     pacman -Scc --noconfirm
+
+# Build portable x86_64 llama-server (no native-only CPU flags)
+RUN git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /opt/llama.cpp && \
+    cmake -S /opt/llama.cpp -B /opt/llama.cpp/build \
+      -DBUILD_SHARED_LIBS=OFF \
+      -DLLAMA_CURL=OFF \
+      -DGGML_NATIVE=OFF && \
+    cmake --build /opt/llama.cpp/build --target llama-server -j"$(nproc)"
 
 WORKDIR /workspace

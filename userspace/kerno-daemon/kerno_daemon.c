@@ -76,7 +76,7 @@ int main(void)
     if (nprocs < 1)
         nprocs = 2;
 
-    char threads_str[16];
+    char threads_str[24];
     snprintf(threads_str, sizeof(threads_str), "%ld", nprocs);
 
     for (;;) {

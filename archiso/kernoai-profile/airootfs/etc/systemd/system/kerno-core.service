@@ -7,6 +7,7 @@ RefuseManualStop=yes
 
 [Service]
 Type=simple
+ExecStartPre=/usr/bin/sh -c 'insmod /usr/lib/modules/$(uname -r)/extra/kerno_core.ko || true'
 ExecStart=/usr/local/bin/kerno-daemon
 Restart=always
 RestartSec=1

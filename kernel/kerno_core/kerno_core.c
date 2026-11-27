@@ -17,7 +17,7 @@
 #include <linux/sched/signal.h>
 #include <linux/mutex.h>
 #include <linux/atomic.h>
-#include <linux/capable.h>
+#include <linux/capability.h>
 #include <linux/jiffies.h>
 
 #include "kerno_core.h"

@@ -24,14 +24,14 @@ cp -rf "${PROFILE_SRC}/." "${PROFILE_WORK}/"
 MOD_DEST="${PROFILE_WORK}/airootfs/usr/lib/modules/${KVER}/extra"
 mkdir -p "${MOD_DEST}"
 cp "${WORKSPACE}/kernel/kerno_core/kerno_core.ko" "${MOD_DEST}/"
-depmod -b "${PROFILE_WORK}/airootfs" "${KVER}" || true
 
-# Inject compiled userspace binaries into airootfs
+# Inject compiled userspace binaries and llama-server into airootfs
 BIN_DEST="${PROFILE_WORK}/airootfs/usr/local/bin"
 mkdir -p "${BIN_DEST}"
 cp "${WORKSPACE}/userspace/kerno-daemon/kerno-daemon" "${BIN_DEST}/"
 cp "${WORKSPACE}/userspace/kerno-daemon/kerno" "${BIN_DEST}/"
-chmod 755 "${BIN_DEST}/kerno-daemon" "${BIN_DEST}/kerno"
+cp "/opt/llama.cpp/build/bin/llama-server" "${BIN_DEST}/"
+chmod 755 "${BIN_DEST}/kerno-daemon" "${BIN_DEST}/kerno" "${BIN_DEST}/llama-server"
 
 # Ensure systemd service symlink exists for multi-user.target
 WANTS_DIR="${PROFILE_WORK}/airootfs/etc/systemd/system/multi-user.target.wants"
