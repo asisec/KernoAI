@@ -1,0 +1,2 @@
+# Place your quantized .gguf model file here before running build-iso.ps1
+# Example: qwen2.5-1.5b-instruct-q4_k_m.gguf

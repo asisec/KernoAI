@@ -1,0 +1,18 @@
+[Unit]
+Description=KernoAI Ring-0 Bound AI Supervisor
+DefaultDependencies=no
+After=systemd-modules-load.service local-fs.target
+Before=sysinit.target shutdown.target
+RefuseManualStop=yes
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/kerno-daemon
+Restart=always
+RestartSec=1
+OOMScoreAdjust=-1000
+ProtectSystem=strict
+ReadWritePaths=/dev/kerno
+
+[Install]
+WantedBy=multi-user.target

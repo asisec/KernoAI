@@ -1,0 +1,8 @@
+
+================================================================
+  KernoAI (Arch Linux + Ring-0 Embedded AI Supervisor)
+  - Kernel Bridge : /dev/kerno (kerno_core.ko)
+  - Status        : kerno status
+  - Query AI      : kerno ask "Hello, summarize the system status"
+================================================================
+

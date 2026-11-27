@@ -1,0 +1,17 @@
+FROM archlinux:latest
+
+# Update system and install archiso + kernel build toolchain
+RUN pacman -Syu --noconfirm && \
+    pacman -S --noconfirm \
+      archiso \
+      base-devel \
+      linux \
+      linux-headers \
+      git \
+      wget \
+      qemu-desktop \
+      edk2-ovmf \
+      squashfs-tools && \
+    pacman -Scc --noconfirm
+
+WORKDIR /workspace

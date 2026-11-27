@@ -1,0 +1,12 @@
+out/
+*.iso
+*.gguf
+*.o
+*.ko
+*.mod
+*.mod.c
+*.order
+*.symvers
+.tmp_versions/
+userspace/kerno-daemon/kerno-daemon
+userspace/kerno-daemon/kerno
