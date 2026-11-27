@@ -33,10 +33,12 @@ cp "${WORKSPACE}/userspace/kerno-daemon/kerno" "${BIN_DEST}/"
 cp "/opt/llama.cpp/build/bin/llama-server" "${BIN_DEST}/"
 chmod 755 "${BIN_DEST}/kerno-daemon" "${BIN_DEST}/kerno" "${BIN_DEST}/llama-server"
 
-# Ensure systemd service symlink exists for multi-user.target
+# Enable sshd and kerno-ssh-setup services
 WANTS_DIR="${PROFILE_WORK}/airootfs/etc/systemd/system/multi-user.target.wants"
 mkdir -p "${WANTS_DIR}"
 ln -sf /etc/systemd/system/kerno-core.service "${WANTS_DIR}/kerno-core.service"
+ln -sf /etc/systemd/system/kerno-ssh-setup.service "${WANTS_DIR}/kerno-ssh-setup.service"
+ln -sf /usr/lib/systemd/system/sshd.service "${WANTS_DIR}/sshd.service"
 
 echo "[4/4] Running mkarchiso..."
 mkdir -p "${OUT_DIR}"
