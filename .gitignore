@@ -7,6 +7,7 @@ out/
 *.mod.c
 *.order
 *.symvers
+*.cmd
 .tmp_versions/
 userspace/kerno-daemon/kerno-daemon
 userspace/kerno-daemon/kerno
