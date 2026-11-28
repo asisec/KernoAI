@@ -1,17 +1,23 @@
 $RootDir = Split-Path -Parent $PSScriptRoot
-$Iso = "$RootDir\out\kernoai-2026.11.27-x86_64.iso"
+$Iso = Get-ChildItem -LiteralPath (Join-Path $RootDir "out") -Filter "kernoai-*.iso" -File -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
 $Qemu = "C:\Program Files\qemu\qemu-system-x86_64.exe"
+
+if (-not $Iso) {
+    throw "No KernoAI ISO found. Build an ISO first."
+}
 
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host " KernoAI QEMU Launcher" -ForegroundColor Cyan
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host " ISO  : $Iso" -ForegroundColor Gray
-Write-Host " SSH  : ssh root@localhost -p 2222  (password: kernoai)" -ForegroundColor Green
+Write-Host " Console: use the QEMU window for the live session" -ForegroundColor Green
 Write-Host " RAM  : 4096 MB  |  CPUs: 4" -ForegroundColor Gray
 Write-Host "=====================================================" -ForegroundColor Cyan
 Write-Host ""
 
-# -net user,hostfwd forwards host:2222 -> guest:22 for SSH access
+# The live image keeps SSH disabled by default.
 # -monitor telnet opens QEMU monitor on localhost:7777
 # -serial file:kerno.log captures serial output to a file
 & $Qemu `
@@ -21,6 +27,6 @@ Write-Host ""
     -boot d `
     -cdrom "$Iso" `
     -net nic `
-    -net "user,hostfwd=tcp::2222-:22" `
+    -net "user" `
     -serial "file:$RootDir\kerno-serial.log" `
     -monitor "telnet:127.0.0.1:7777,server,nowait"

@@ -19,6 +19,13 @@
 
 static int find_first_gguf(char *out_path, size_t out_sz)
 {
+    const char *preferred = MODELS_DIR "/Qwen_Qwen3-1.7B-Q4_K_M.gguf";
+    if (access(preferred, R_OK) == 0) {
+        if (snprintf(out_path, out_sz, "%s", preferred) >= (int)out_sz)
+            return -1;
+        return 0;
+    }
+
     DIR *dir = opendir(MODELS_DIR);
     if (!dir)
         return -1;
@@ -37,19 +44,21 @@ static int find_first_gguf(char *out_path, size_t out_sz)
     return -1;
 }
 
-static void register_with_kernel(void)
+static int register_with_kernel(void)
 {
     int fd = open(KERNO_DEVICE_PATH, O_RDWR);
     if (fd < 0) {
-        fprintf(stderr, "kerno-daemon: warning: could not open %s (%s)\n",
+        fprintf(stderr, "kerno-daemon: required device %s could not be opened (%s)\n",
                 KERNO_DEVICE_PATH, strerror(errno));
-        return;
+        return -1;
     }
 
     int32_t my_pid = (int32_t)getpid();
     if (ioctl(fd, KERNO_IOC_REGISTER_PID, &my_pid) < 0) {
         fprintf(stderr, "kerno-daemon: KERNO_IOC_REGISTER_PID failed: %s\n",
                 strerror(errno));
+        close(fd);
+        return -1;
     } else {
         printf("kerno-daemon: registered PID %d in Ring-0 kerno_core\n", my_pid);
     }
@@ -57,11 +66,14 @@ static void register_with_kernel(void)
     if (ioctl(fd, KERNO_IOC_LOCK_MODULE) < 0) {
         fprintf(stderr, "kerno-daemon: KERNO_IOC_LOCK_MODULE failed: %s\n",
                 strerror(errno));
+        close(fd);
+        return -1;
     } else {
         printf("kerno-daemon: kerno_core module locked (rmmod disabled)\n");
     }
 
     close(fd);
+    return 0;
 }
 
 int main(void)
@@ -70,7 +82,10 @@ int main(void)
     setvbuf(stderr, NULL, _IOLBF, 0);
 
     printf("kerno-daemon: starting KernoAI supervisor...\n");
-    register_with_kernel();
+    if (register_with_kernel() < 0) {
+        fprintf(stderr, "kerno-daemon: kernel protection setup failed; refusing to start\n");
+        return EXIT_FAILURE;
+    }
 
     long nprocs = sysconf(_SC_NPROCESSORS_ONLN);
     if (nprocs < 1)
@@ -100,6 +115,8 @@ int main(void)
                 "--port", AI_PORT,
                 "-t", threads_str,
                 "-c", "4096",
+                "--jinja",
+                "--reasoning", "off",
                 NULL
             };
             execvp("llama-server", argv);

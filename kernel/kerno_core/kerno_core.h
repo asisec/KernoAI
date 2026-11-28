@@ -14,10 +14,10 @@
 
 #define KERNO_IOC_MAGIC 'K'
 
-/* Register the calling process (or specified PID) as the immutable AI supervisor */
+/* Register the calling process as the protected AI supervisor */
 #define KERNO_IOC_REGISTER_PID _IOW(KERNO_IOC_MAGIC, 1, int32_t)
 
-/* Lock the module in memory (try_module_get) so rmmod cannot unload it */
+/* Hold a module reference so ordinary rmmod requests fail while the daemon runs. */
 #define KERNO_IOC_LOCK_MODULE  _IO(KERNO_IOC_MAGIC, 2)
 
 #endif /* _KERNO_CORE_H */

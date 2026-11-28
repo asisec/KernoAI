@@ -2,7 +2,7 @@
 
 [![License: GPL v2](https://img.shields.io/badge/License-GPL_v2-blue.svg)](https://www.gnu.org/licenses/old-licenses/gpl-2.0.en.html)
 [![Platform](https://img.shields.io/badge/Platform-Arch_Linux_x86__64-1793d1?logo=arch-linux&logoColor=white)](https://archlinux.org/)
-[![Kernel](https://img.shields.io/badge/Kernel-Ring--0_LKM_(kprobes)-orange.svg)](kernel/kerno_core/kerno_core.c)
+[![Kernel](https://img.shields.io/badge/Kernel-Ring--0_LKM-orange.svg)](kernel/kerno_core/kerno_core.c)
 [![Inference](https://img.shields.io/badge/Inference-llama.cpp_(GGUF)-green.svg)](userspace/kerno-daemon/kerno_daemon.c)
 
 **KernoAI** is an Arch Linux-based **Live / Immutable ISO** distribution for `x86_64` PC hardware that binds a local AI supervisor directly to the Linux kernel and boot sequence (`Level A` kernel integration).
@@ -14,25 +14,27 @@
 ```mermaid
 flowchart LR
     CLI["kerno CLI"] -->|HTTP :11435| LLAMA["llama-server (.gguf)"]
-    CLI -->|read| DEV["/dev/kerno (Ring-0 Bridge)"]
-    DAEMON["kerno-daemon (Supervisor)"] -->|manages| LLAMA
+    CLI -->|read telemetry| DEV["/dev/kerno (Kernel Status Bridge)"]
+    CLI -->|read live metrics| PROC["/proc and /sys"]
+    SYSTEMD["systemd"] -->|restarts on exit| DAEMON["kerno-daemon (Supervisor)"]
+    DAEMON -->|manages| LLAMA
     DAEMON -->|ioctl: REGISTER_PID & LOCK_MODULE| DEV
-    DEV -->|kprobe: do_send_sig_info| KRN["kerno_core.ko (Ring-0)"]
-    KRN -.->|blocks SIGKILL / SIGTERM / SIGSTOP / SIGTSTP| DAEMON
+    DEV --> KRN["kerno_core.ko (Ring-0)"]
 ```
 
-1. **Ring-0 Kernel Protection ([`kernel/kerno_core/kerno_core.c`](kernel/kerno_core/kerno_core.c)):**
-   - Exposes the `/dev/kerno` character device.
-   - `kerno-daemon` registers its PID via `KERNO_IOC_REGISTER_PID` at startup and locks the kernel module in memory via `KERNO_IOC_LOCK_MODULE` (`try_module_get`), preventing `rmmod kerno_core`.
-   - A `kprobe` hook on `do_send_sig_info` intercepts `SIGKILL`, `SIGTERM`, `SIGSTOP`, and `SIGTSTP` targeting the protected AI supervisor PID and neutralizes them in Ring 0 (even `root` cannot `kill -9` it).
+1. **Kernel Status Bridge ([`kernel/kerno_core/kerno_core.c`](kernel/kerno_core/kerno_core.c)):**
+   - Exposes `/dev/kerno` for supervisor registration and kernel bridge status.
+   - `kerno-daemon` registers its PID and holds a module reference. A normal `rmmod` request fails while the reference is held.
+   - `systemd` restarts the supervisor if it exits. This improves recovery; it does not make software impossible for a machine administrator to stop, modify, or remove.
 
 2. **Userspace AI Supervisor & CLI ([`userspace/kerno-daemon/`](userspace/kerno-daemon/)):**
    - `kerno-daemon`: Locks itself with `kerno_core`, launches `llama-server` on `127.0.0.1:11435` using the embedded `.gguf` model in `/usr/local/share/kernoai/models/`, and automatically restarts it if it exits.
-   - `kerno`: CLI utility (`kerno status` reads `/dev/kerno` Ring-0 telemetry; `kerno ask "<prompt>"` queries the local AI model).
+   - `kerno`: Interactive terminal assistant. Run `kerno` or `kerno chat` to keep a conversation in one session; `/status`, `/clear`, `/help`, and `/exit` are available in chat. Each model request includes a fresh snapshot of available system metrics and kernel bridge status.
 
 3. **Immutable ISO Profile ([`archiso/kernoai-profile/`](archiso/kernoai-profile/)):**
    - `kerno-core.service`: Starts early during boot with `RefuseManualStop=yes` and `OOMScoreAdjust=-1000`.
    - Packages the root filesystem as read-only `SquashFS`.
+- The Arch `pacman-init` keyring service is not started during boot to avoid a long GPG key-generation delay. Package management in the live session requires an administrator-managed keyring setup.
 
 ---
 
@@ -53,7 +55,9 @@ flowchart LR
 - **Host OS:** Windows with [Docker Desktop](https://www.docker.com/products/docker-desktop/) running (for the default build script).
 - **Target Hardware:** `x86_64` PC or VM (QEMU / VirtualBox / bare-metal).
 
-Before building the ISO, place a quantized `.gguf` model (for example `qwen2.5-1.5b-instruct-q4_k_m.gguf`) into:
+The project uses Qwen3-1.7B in Q4_K_M GGUF format. The official model card reports support for over 100 languages and dialects, and the base model is distributed under Apache 2.0. The quantized file is pinned to `bartowski/Qwen_Qwen3-1.7B-GGUF` revision `dcb19155b962dbb6389f4691a982043a8e651022` and is about 1.28 GB. This remains a compact CPU model, with stronger instruction following than the 0.6B trial. The build verifies the model's SHA-256 before packaging it.
+
+The model file is stored in this directory and included in the ISO:
 
 ```text
 archiso/kernoai-profile/airootfs/usr/local/share/kernoai/models/
@@ -71,24 +75,27 @@ With Docker Desktop running, execute from PowerShell:
 
 The output ISO (`kernoai-*.iso`) will be generated in the `out/` directory.
 
+The build keeps downloaded Arch packages in `.cache/pacman` between runs. The live root filesystem uses fast Zstandard compression, which reduces packaging time at the cost of a somewhat larger ISO than maximum-compression xz.
+
 ---
+
+To create a developer ISO without a model, explicitly pass `-AllowMissingModel` to the build script. Model requests will not receive responses in that image.
 
 ## Verification & Testing
 
 After booting the generated ISO in QEMU, VirtualBox, or on bare-metal hardware:
 
 ```bash
-# Inspect Ring-0 protection status and blocked kill attempts
+# Inspect kernel bridge and live system status
 kerno status
 
-# Attempt to stop or kill the AI supervisor (blocked by systemd and Ring 0)
-sudo systemctl stop kerno-core.service
-sudo kill -9 $(pgrep kerno-daemon)
-sudo rmmod kerno_core
-
-# Query the embedded local AI model
-kerno ask "Hello, summarize the system status"
+# Start a conversational session with the embedded local AI model
+kerno
 ```
+
+Inside the session, enter a message at the `kerno>` prompt. Use `/status` to read
+live metrics, `/clear` to start a fresh conversation, and `/exit` to leave. The live
+image uses an unprivileged `kerno` console session and does not enable SSH.
 
 > [!NOTE]
 > Once `kerno-daemon` locks `kerno_core` via `KERNO_IOC_LOCK_MODULE`, the kernel module cannot be unloaded with `rmmod` until the system is rebooted.
