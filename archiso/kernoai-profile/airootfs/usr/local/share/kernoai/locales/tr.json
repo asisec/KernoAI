@@ -1,0 +1,35 @@
+{
+  "report_phrases": [
+    "sistem durum*", "sistemin durum*", "sistem performans*", "sistemin performans*",
+    "performans durum*", "performans rapor*", "sistem sağliğ*", "sistemim yavaş*",
+    "bilgisayarim yavaş*"
+  ],
+  "subjects": ["sistem*", "bilgisayar*", "performans*", "işlemci*", "bellek*", "disk*"],
+  "actions": [
+    "incele*", "kontrol*", "değerlendir*", "ölç*", "rapor*", "kullanim*", "yavaş*", "ne kadar"
+  ],
+  "instruction_phrases": [
+    "hangi komut", "hangi komutla", "komutlari öğret", "nasil bakabilirim",
+    "nasil kontrol ederim", "nasil ölçerim", "nasil incelerim", "nasil ölçebilirim",
+    "nasil kontrol edebilirim", "nasil inceleyebilirim", "inceleme", "rapor verme"
+  ],
+  "followups": [
+    "komutlari sen çaliştir", "komutlari çaliştir ve rapor", "tekrar kontrol et",
+    "yeniden ölç", "raporu güncelle"
+  ],
+  "heading": "Canlı performans raporu",
+  "cpu_window": "0,3 saniyelik örnek",
+  "io_wait": "G/Ç beklemesi",
+  "available": "kullanılabilir",
+  "load": "1 dakikalık yük ortalaması",
+  "logical_cpus": "mantıksal işlemci",
+  "root": "Kök dosya sistemi (/)",
+  "high_cpu": "Bu örnekte işlemci kullanımı yüksek. Bu durum sürerse en çok işlemci kullanan sürece bak.",
+  "high_wait": "Bu örnekte G/Ç beklemesi yüksek. Yavaşlık sürerse depolama etkinliğini incele.",
+  "low_memory": "Kullanılabilir RAM düşük. En çok bellek kullanan uygulamalara bak.",
+  "low_space": "Kök dosya sisteminde kullanılabilir alan az.",
+  "high_load": "Bir dakikalık yük ortalaması mantıksal işlemci sayısına ulaşmış veya onu aşmış. Yükün yüksek kalıp kalmadığını kontrol et.",
+  "no_pressure": "Alınabilen ölçümlerde belirgin bir kaynak baskısı görünmüyor.",
+  "incomplete": "Bazı ölçümler alınamadı.",
+  "limits": "Bu anlık bir ölçüm. Yavaşlık sırasında raporu tekrarlayarak durumun sürüp sürmediğine bak."
+}

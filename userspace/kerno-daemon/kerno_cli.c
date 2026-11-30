@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -14,6 +15,7 @@
 #include <json-c/json.h>
 
 #include "kerno_core.h"
+#include "kerno_report.h"
 
 #define CHAT_URL "http://127.0.0.1:11435/v1/chat/completions"
 #define MAX_HISTORY_MESSAGES 16
@@ -22,9 +24,10 @@
 #define SYSTEM_INSTRUCTIONS \
     "You are KernoAI, the local Arch Linux terminal assistant. Use the latest user's language for the whole reply. " \
     "Greet briefly. If asked who you are, give your name and role in one sentence. " \
-    "Answer directly in plain text. Put commands on separate lines without backticks. " \
+    "Answer directly in plain text. Give commands only when asked for them. " \
     "You cannot see files or run commands. Never invent live output. For real listings or paths, " \
-    "say you cannot see them and point to /ls or /pwd. Use supplied metrics. Warn before destructive commands."
+    "say you cannot see them and point to /ls or /pwd. When given live metrics, state the key values and " \
+    "one cautious finding. Never substitute command suggestions for a report. Warn before destructive commands."
 
 struct message {
     char *role;
@@ -512,6 +515,7 @@ static void print_help(void)
          "  ls or /ls           List files in the current directory\n"
          "  pwd or /pwd         Show the current directory path\n"
          "  /status             Show live system metrics\n"
+         "  /report [en|tr]     Check performance from live measurements\n"
          "  /system <question>  Ask with live system metrics\n"
          "  /clear              Clear conversation history\n"
          "  /help               Show this help\n"
@@ -547,6 +551,8 @@ static int chat(void)
         return 1;
     }
 
+    struct json_object *turkish = load_turkish_report();
+    enum report_language previous_report = REPORT_NONE;
     puts("KernoAI chat. Type /help for commands or /exit to leave.");
     char *line = NULL;
     size_t line_cap = 0;
@@ -575,9 +581,24 @@ static int chat(void)
         if (!strcmp(line, "/clear")) {
             free_history(history + 1, count - 1);
             count = 1;
+            previous_report = REPORT_NONE;
             puts("Conversation history cleared.");
             continue;
         }
+
+        enum report_language report = REPORT_NONE;
+        if (!strcmp(line, "/report") || !strcmp(line, "/report en"))
+            report = REPORT_ENGLISH;
+        else if (!strcmp(line, "/report tr"))
+            report = REPORT_TURKISH;
+        else if (line[0] != '/')
+            report = match_performance_request(line, turkish, previous_report);
+        if (report != REPORT_NONE) {
+            print_performance_report(report, turkish);
+            previous_report = report;
+            continue;
+        }
+        previous_report = REPORT_NONE;
 
         const char *question = line;
         char *with_snapshot = NULL;
@@ -632,6 +653,7 @@ static int chat(void)
         count++;
     }
     free(line);
+    json_object_put(turkish);
     free_history(history, count);
     return result;
 }
@@ -647,6 +669,7 @@ static void print_usage(void)
 
 int main(int argc, char **argv)
 {
+    setlocale(LC_CTYPE, "C.UTF-8");
     if (argc == 1)
         return chat();
     if (argc == 2 && !strcmp(argv[1], "chat"))

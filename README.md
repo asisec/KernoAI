@@ -99,7 +99,13 @@ or `/ls` to see the real directory listing and `pwd` or `/pwd` to see the curren
 path. These shortcuts show local output directly. The model cannot run shell
 commands or see the directory listing.
 
-Use `/status` to read live metrics, `/system <question>` to ask about them,
+Ask for a system status or performance report in English or Turkish to get a
+local summary of CPU use, I/O wait, RAM, load, and root filesystem space.
+`/report en` and `/report tr` request the same report explicitly. The report
+uses a short CPU sample and points out signs of pressure in the readings.
+It works while the language model is loading.
+
+Use `/status` to read raw metrics, `/system <question>` to ask the model about them,
 `/clear` for a fresh conversation, or `exit` or `/exit` to return to the shell.
 System snapshots apply to a single request. The live image uses an unprivileged
 `kerno` console session and does not enable SSH.
