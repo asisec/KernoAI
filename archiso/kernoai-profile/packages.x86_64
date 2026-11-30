@@ -8,6 +8,7 @@ grub
 efibootmgr
 edk2-shell
 curl
+json-c
 networkmanager
 pciutils
 usbutils

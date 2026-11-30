@@ -97,6 +97,10 @@ Inside the session, enter a message at the `kerno>` prompt. Use `/status` to rea
 live metrics, `/clear` to start a fresh conversation, and `/exit` to leave. The live
 image uses an unprivileged `kerno` console session and does not enable SSH.
 
+The terminal displays each part of the response as the model produces it. The
+local server loads the model once after boot and handles one generation at a
+time. You can ask a quick question without clearing the conversation first.
+
 > [!NOTE]
 > Once `kerno-daemon` locks `kerno_core` via `KERNO_IOC_LOCK_MODULE`, the kernel module cannot be unloaded with `rmmod` until the system is rebooted.
 

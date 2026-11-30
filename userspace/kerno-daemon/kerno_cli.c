@@ -11,6 +11,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <json-c/json.h>
 
 #include "kerno_core.h"
 
@@ -18,13 +19,10 @@
 #define MAX_HISTORY_MESSAGES 16
 
 #define SYSTEM_INSTRUCTIONS \
-    "You are KernoAI, a concise and helpful local assistant. Help with Linux and Arch Linux " \
-    "commands, explain what commands do, and use live system snapshots included with user " \
-    "messages to discuss current metrics and changes. Respond in the same language as the user; " \
-    "support Turkish, English, and other languages you can handle. Never claim to have run a " \
-    "command or changed the system. Prefer standard, well-known Linux commands; do not invent " \
-    "package names or command options. If unsure, say so. Explain potentially destructive commands before suggesting " \
-    "them. Do not claim access to information that is not present in the conversation. /no_think"
+    "You are KernoAI, a local Arch Linux assistant. Answer the latest message in its language. " \
+    "Use earlier turns only when relevant. Reply to a greeting with a brief greeting. " \
+    "Use supplied metrics for system questions. Explain Linux commands and warn before destructive steps. " \
+    "Do not invent commands, claim to run them, or assume missing facts. /no_think"
 
 struct message {
     char *role;
@@ -90,18 +88,15 @@ static char *collect_system_snapshot(void)
     unsigned long long mem_available_kb = 0;
     unsigned long long uptime_sec = 0;
 
-    if (append_bytes(&snapshot, &len, &cap, "Live system snapshot\n",
-                     sizeof("Live system snapshot\n") - 1) < 0)
-        goto fail;
     if (uname(&kernel) == 0 &&
         append_format(&snapshot, &len, &cap, "Kernel: %s %s\n", kernel.sysname, kernel.release) < 0)
         goto fail;
     if (read_first_line("/proc/uptime", line, sizeof(line)) == 0 &&
         sscanf(line, "%llu", &uptime_sec) == 1 &&
-        append_format(&snapshot, &len, &cap, "Uptime seconds: %llu\n", uptime_sec) < 0)
+        append_format(&snapshot, &len, &cap, "Uptime (s): %llu\n", uptime_sec) < 0)
         goto fail;
     if (read_first_line("/proc/loadavg", line, sizeof(line)) == 0 &&
-        append_format(&snapshot, &len, &cap, "Load averages (1, 5, 15 min): %s\n", line) < 0)
+        append_format(&snapshot, &len, &cap, "Load (1/5/15 min): %s\n", line) < 0)
         goto fail;
 
     FILE *meminfo = fopen("/proc/meminfo", "r");
@@ -143,8 +138,8 @@ static char *collect_system_snapshot(void)
                                   "CPU busy since last snapshot: %.1f%%\n", busy_percent) < 0)
                     goto fail;
             } else if (append_bytes(&snapshot, &len, &cap,
-                                    "CPU busy since last snapshot: unavailable (first sample)\n",
-                                    sizeof("CPU busy since last snapshot: unavailable (first sample)\n") - 1) < 0) {
+                                    "CPU busy: unavailable (first sample)\n",
+                                    sizeof("CPU busy: unavailable (first sample)\n") - 1) < 0) {
                 goto fail;
             }
             previous_cpu_sample.total = total;
@@ -193,6 +188,7 @@ static int cmd_status(void)
         fputs("kerno: failed to collect system status\n", stderr);
         return 1;
     }
+    puts("Live system snapshot");
     fputs(snapshot, stdout);
     free(snapshot);
     return 0;
@@ -273,15 +269,85 @@ static char *make_request(const struct message *history, size_t count)
             goto fail;
     }
     if (append_bytes(&json, &len, &cap,
-                     "],\"temperature\":0.3,\"top_p\":0.8,\"top_k\":20,"
-                     "\"presence_penalty\":0.0,\"max_tokens\":192}",
-                     sizeof("],\"temperature\":0.3,\"top_p\":0.8,\"top_k\":20,"
-                            "\"presence_penalty\":0.0,\"max_tokens\":192}") - 1) < 0)
+                     "],\"stream\":true,\"temperature\":0.3,\"top_p\":0.8,\"top_k\":20,\"max_tokens\":192}",
+                     sizeof("],\"stream\":true,\"temperature\":0.3,\"top_p\":0.8,\"top_k\":20,\"max_tokens\":192}") - 1) < 0)
         goto fail;
     return json;
 fail:
     free(json);
     return NULL;
+}
+
+struct chat_stream {
+    char *answer;
+    size_t len;
+    size_t cap;
+    int waiting;
+    int done;
+};
+
+static void clear_waiting(struct chat_stream *stream)
+{
+    if (stream->waiting) {
+        fputs("\r\033[2K", stderr);
+        fflush(stderr);
+        stream->waiting = 0;
+    }
+}
+
+static int print_delta(struct chat_stream *stream, const char *text, size_t size)
+{
+    size_t start = stream->len;
+    for (size_t i = 0; i < size; i++) {
+        unsigned char c = (unsigned char)text[i];
+        if ((c >= ' ' && c != 0x7f) || c == '\n' || c == '\t') {
+            if (append_bytes(&stream->answer, &stream->len, &stream->cap, text + i, 1) < 0)
+                return -1;
+        }
+    }
+    if (stream->len == start)
+        return 0;
+    if (start == 0) {
+        clear_waiting(stream);
+        fputs("\n\033[1;32mKernoAI\033[0m\n", stdout);
+    }
+    if (fwrite(stream->answer + start, 1, stream->len - start, stdout) != stream->len - start)
+        return -1;
+    return fflush(stdout);
+}
+
+static int consume_event(struct chat_stream *stream, const char *line, size_t size)
+{
+    static const char prefix[] = "data:";
+    if (size < sizeof(prefix) - 1 || strncmp(line, prefix, sizeof(prefix) - 1) != 0)
+        return 0;
+    line += sizeof(prefix) - 1;
+    if (*line == ' ')
+        line++;
+    if (strcmp(line, "[DONE]") == 0) {
+        stream->done = 1;
+        return 0;
+    }
+
+    struct json_object *event = json_tokener_parse(line);
+    struct json_object *choices, *choice, *delta, *content, *error;
+    int result = -1;
+    if (!event)
+        return result;
+    if (json_object_object_get_ex(event, "error", &error))
+        goto out;
+    result = 0;
+    if (json_object_object_get_ex(event, "choices", &choices) &&
+        json_object_is_type(choices, json_type_array) &&
+        (choice = json_object_array_get_idx(choices, 0)) &&
+        json_object_object_get_ex(choice, "delta", &delta) &&
+        json_object_object_get_ex(delta, "content", &content) &&
+        json_object_is_type(content, json_type_string))
+        result = print_delta(stream, json_object_get_string(content),
+                             (size_t)json_object_get_string_len(content));
+out:
+    json_object_put(event);
+    return result;
 }
 
 static char *run_curl(const char *request)
@@ -304,9 +370,10 @@ static char *run_curl(const char *request)
             _exit(126);
         close(output_pipe[1]);
         char *const args[] = {
-            "curl", "--silent", "--show-error", "--fail", "--max-time", "120",
-            CHAT_URL, "-H", "Content-Type: application/json", "-d", (char *)request,
-            NULL
+            "curl", "--disable", "--silent", "--no-buffer", "--noproxy", "127.0.0.1",
+            "--connect-timeout", "3", "--max-time", "120",
+            "--header", "Content-Type: application/json", "--data", (char *)request,
+            "--write-out", "\nHTTP %{http_code}\n", CHAT_URL, NULL
         };
         execvp(args[0], args);
         perror("kerno: failed to execute curl");
@@ -314,121 +381,56 @@ static char *run_curl(const char *request)
     }
 
     close(output_pipe[1]);
-    char *response = NULL;
-    size_t len = 0, cap = 0;
-    char chunk[4096];
-    ssize_t n;
-    while ((n = read(output_pipe[0], chunk, sizeof(chunk))) > 0) {
-        if (append_bytes(&response, &len, &cap, chunk, (size_t)n) < 0) {
-            free(response);
-            response = NULL;
-            break;
-        }
+    struct chat_stream stream = { .waiting = isatty(STDOUT_FILENO) && isatty(STDERR_FILENO) };
+    if (stream.waiting) {
+        fputs("Generating...", stderr);
+        fflush(stderr);
     }
-    close(output_pipe[0]);
+
+    FILE *events = fdopen(output_pipe[0], "r");
+    char *line = NULL;
+    size_t capacity = 0;
+    int http_code = 0, failed = !events;
+    if (events) {
+        ssize_t len;
+        while ((len = getline(&line, &capacity, events)) >= 0) {
+            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+                line[--len] = '\0';
+            if (sscanf(line, "HTTP %d", &http_code) == 1)
+                continue;
+            if (consume_event(&stream, line, (size_t)len) != 0) {
+                failed = 1;
+                break;
+            }
+        }
+        failed |= ferror(events);
+        fclose(events);
+    } else {
+        close(output_pipe[0]);
+    }
+    free(line);
+
     int status = 0;
     pid_t waited;
     do {
         waited = waitpid(pid, &status, 0);
     } while (waited < 0 && errno == EINTR);
-    if (!response || waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        if (response)
-            fprintf(stderr, "kerno: local model request failed\n");
-        free(response);
-        return NULL;
-    }
-    return response;
-}
+    clear_waiting(&stream);
+    if (stream.len)
+        fputs("\n\n", stdout);
 
-static int hex_value(char c)
-{
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-static int append_utf8(char **out, size_t *len, size_t *cap, unsigned int cp)
-{
-    char bytes[4];
-    size_t n;
-    if (cp <= 0x7f) { bytes[0] = (char)cp; n = 1; }
-    else if (cp <= 0x7ff) {
-        bytes[0] = (char)(0xc0 | (cp >> 6));
-        bytes[1] = (char)(0x80 | (cp & 0x3f)); n = 2;
-    } else if (cp <= 0xffff) {
-        bytes[0] = (char)(0xe0 | (cp >> 12));
-        bytes[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
-        bytes[2] = (char)(0x80 | (cp & 0x3f)); n = 3;
-    } else {
-        bytes[0] = (char)(0xf0 | (cp >> 18));
-        bytes[1] = (char)(0x80 | ((cp >> 12) & 0x3f));
-        bytes[2] = (char)(0x80 | ((cp >> 6) & 0x3f));
-        bytes[3] = (char)(0x80 | (cp & 0x3f)); n = 4;
-    }
-    return append_bytes(out, len, cap, bytes, n);
-}
-
-static int read_hex4(const char *p, unsigned int *value)
-{
-    unsigned int v = 0;
-    for (int i = 0; i < 4; i++) {
-        int h = hex_value(p[i]);
-        if (h < 0) return -1;
-        v = (v << 4) | (unsigned int)h;
-    }
-    *value = v;
-    return 0;
-}
-
-static char *response_content(const char *json)
-{
-    const char *p = json;
-    while ((p = strstr(p, "\"content\"")) != NULL) {
-        p += strlen("\"content\"");
-        while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
-        if (*p++ != ':') continue;
-        while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t') p++;
-        if (*p++ != '"') continue;
-        char *out = NULL;
-        size_t len = 0, cap = 0;
-        while (*p && *p != '"') {
-            unsigned int cp;
-            if (*p != '\\') {
-                if (append_bytes(&out, &len, &cap, p++, 1) < 0) goto fail;
-                continue;
-            }
-            p++;
-            if (!*p) goto fail;
-            switch (*p++) {
-            case '"': cp = '"'; break;
-            case '\\': cp = '\\'; break;
-            case '/': cp = '/'; break;
-            case 'b': cp = '\b'; break;
-            case 'f': cp = '\f'; break;
-            case 'n': cp = '\n'; break;
-            case 'r': cp = '\r'; break;
-            case 't': cp = '\t'; break;
-            case 'u':
-                if (strlen(p) < 4 || read_hex4(p, &cp) < 0) goto fail;
-                p += 4;
-                if (cp >= 0xd800 && cp <= 0xdbff && p[0] == '\\' && p[1] == 'u') {
-                    unsigned int low;
-                    if (strlen(p + 2) < 4 || read_hex4(p + 2, &low) < 0 ||
-                        low < 0xdc00 || low > 0xdfff) goto fail;
-                    cp = 0x10000 + ((cp - 0xd800) << 10) + (low - 0xdc00);
-                    p += 6;
-                }
-                break;
-            default: goto fail;
-            }
-            if (append_utf8(&out, &len, &cap, cp) < 0) goto fail;
-        }
-        if (*p == '"') return out ? out : strdup("");
-fail:
-        free(out);
-        return NULL;
-    }
+    int curl_result = waited == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (!failed && curl_result == 0 && http_code == 200 && stream.done && stream.len)
+        return stream.answer;
+    if (http_code == 503)
+        fputs("kerno: the local model is loading or temporarily unavailable. Try again shortly.\n", stderr);
+    else if (curl_result == 28)
+        fputs("kerno: the local model request timed out.\n", stderr);
+    else if (stream.len)
+        fputs("kerno: the model response was interrupted.\n", stderr);
+    else
+        fputs("kerno: no model response. Check that the local server is running.\n", stderr);
+    free(stream.answer);
     return NULL;
 }
 
@@ -522,17 +524,13 @@ static int chat(void)
             fputs("kerno: could not prepare the request (out of memory).\n", stderr);
             result = 1; break;
         }
-        char *response = run_curl(request);
+        char *answer = run_curl(request);
         free(request);
-        char *answer = response ? response_content(response) : NULL;
-        free(response);
         if (!answer) {
-            fputs("kerno: no model response. Check that a model is installed and the local server is running.\n", stderr);
             free(history[count - 1].role); free(history[count - 1].content);
             count--;
             continue;
         }
-        printf("\n\033[1;32mKernoAI\033[0m\n%s\n\n", answer);
         history[count].role = strdup("assistant");
         history[count].content = answer;
         if (!history[count].role) {

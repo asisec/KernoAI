@@ -8,7 +8,7 @@ kerno-daemon: kerno_daemon.c
 	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
 
 kerno: kerno_cli.c
-	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS)
+	$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) -ljson-c
 
 clean:
 	rm -f kerno-daemon kerno

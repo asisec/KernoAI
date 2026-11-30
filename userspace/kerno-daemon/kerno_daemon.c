@@ -115,6 +115,8 @@ int main(void)
                 "--port", AI_PORT,
                 "-t", threads_str,
                 "-c", "4096",
+                "--parallel", "1",
+                "--cache-ram", "256",
                 "--jinja",
                 "--reasoning", "off",
                 NULL
