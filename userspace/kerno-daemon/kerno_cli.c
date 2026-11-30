@@ -19,10 +19,9 @@
 #define MAX_HISTORY_MESSAGES 16
 
 #define SYSTEM_INSTRUCTIONS \
-    "You are KernoAI, a local Arch Linux assistant. Answer the latest message in its language. " \
-    "Use earlier turns only when relevant. Reply to a greeting with a brief greeting. " \
-    "Use supplied metrics for system questions. Explain Linux commands and warn before destructive steps. " \
-    "Do not invent commands, claim to run them, or assume missing facts. /no_think"
+    "You are KernoAI, an Arch Linux assistant. Answer the latest message briefly in its language. " \
+    "For greetings, just greet back. Use live metrics when supplied. Do not invent facts or claim " \
+    "to run commands. Warn before destructive steps."
 
 struct message {
     char *role;
@@ -252,19 +251,20 @@ static int append_json_string(char **buf, size_t *len, size_t *cap,
     return append_bytes(buf, len, cap, "\"", 1);
 }
 
-static char *make_request(const struct message *history, size_t count)
+static char *make_request(const struct message *history, size_t count, const char *latest_content)
 {
     char *json = NULL;
     size_t len = 0, cap = 0;
     if (append_bytes(&json, &len, &cap, "{\"messages\":[", 13) < 0)
         goto fail;
     for (size_t i = 0; i < count; i++) {
+        const char *content = latest_content && i == count - 1 ? latest_content : history[i].content;
         if (i && append_bytes(&json, &len, &cap, ",", 1) < 0)
             goto fail;
         if (append_bytes(&json, &len, &cap, "{\"role\":", 8) < 0 ||
             append_json_string(&json, &len, &cap, history[i].role) < 0 ||
             append_bytes(&json, &len, &cap, ",\"content\":", 11) < 0 ||
-            append_json_string(&json, &len, &cap, history[i].content) < 0 ||
+            append_json_string(&json, &len, &cap, content) < 0 ||
             append_bytes(&json, &len, &cap, "}", 1) < 0)
             goto fail;
     }
@@ -455,7 +455,12 @@ static void trim_history(struct message *history, size_t *count)
 
 static void print_help(void)
 {
-    puts("Commands: /help for help, /status for system status, /clear to clear history, /exit to quit.");
+    puts("Commands:\n"
+         "  /status             Show live system metrics\n"
+         "  /system <question>  Ask with live system metrics\n"
+         "  /clear              Clear conversation history\n"
+         "  /help               Show this help\n"
+         "  /exit               Quit");
 }
 
 static int chat(void)
@@ -490,36 +495,40 @@ static int chat(void)
             continue;
         }
 
-        if (count + 1 >= MAX_HISTORY_MESSAGES + 2) trim_history(history, &count);
-        char *snapshot = collect_system_snapshot();
-        if (!snapshot) {
-            fputs("kerno: failed to collect live system metrics\n", stderr);
-            result = 1;
-            break;
-        }
-        size_t user_len = 0, user_cap = 0;
-        char *user_content = NULL;
-        if (append_bytes(&user_content, &user_len, &user_cap, line, strlen(line)) < 0 ||
-            append_bytes(&user_content, &user_len, &user_cap,
-                         "\n\n[Live system snapshot]\n",
-                         sizeof("\n\n[Live system snapshot]\n") - 1) < 0 ||
-            append_bytes(&user_content, &user_len, &user_cap, snapshot, strlen(snapshot)) < 0) {
+        const char *question = line;
+        char *with_snapshot = NULL;
+        if (strncmp(line, "/system", 7) == 0 && (line[7] == '\0' || line[7] == ' ' || line[7] == '\t')) {
+            question = line + 7;
+            question += strspn(question, " \t");
+            if (!*question) {
+                puts("Usage: /system <question>");
+                continue;
+            }
+            char *snapshot = collect_system_snapshot();
+            size_t len = 0, cap = 0;
+            if (!snapshot || append_format(&with_snapshot, &len, &cap, "%s\n\n[Live system snapshot]\n%s",
+                                           question, snapshot) < 0) {
+                free(snapshot);
+                free(with_snapshot);
+                fputs("kerno: could not prepare the live system request.\n", stderr);
+                result = 1;
+                break;
+            }
             free(snapshot);
-            free(user_content);
-            fputs("kerno: could not prepare the request (out of memory).\n", stderr);
-            result = 1;
-            break;
         }
-        free(snapshot);
+
+        if (count + 1 >= MAX_HISTORY_MESSAGES + 2) trim_history(history, &count);
         history[count].role = strdup("user");
-        history[count].content = user_content;
+        history[count].content = strdup(question);
         if (!history[count].role || !history[count].content) {
             free(history[count].role); free(history[count].content);
+            free(with_snapshot);
             result = 1; break;
         }
         count++;
 
-        char *request = make_request(history, count);
+        char *request = make_request(history, count, with_snapshot);
+        free(with_snapshot);
         if (!request) {
             fputs("kerno: could not prepare the request (out of memory).\n", stderr);
             result = 1; break;

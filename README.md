@@ -29,7 +29,7 @@ flowchart LR
 
 2. **Userspace AI Supervisor & CLI ([`userspace/kerno-daemon/`](userspace/kerno-daemon/)):**
    - `kerno-daemon`: Locks itself with `kerno_core`, launches `llama-server` on `127.0.0.1:11435` using the embedded `.gguf` model in `/usr/local/share/kernoai/models/`, and automatically restarts it if it exits.
-   - `kerno`: Interactive terminal assistant. Run `kerno` or `kerno chat` to keep a conversation in one session; `/status`, `/clear`, `/help`, and `/exit` are available in chat. Each model request includes a fresh snapshot of available system metrics and kernel bridge status.
+   - `kerno`: Interactive terminal assistant. Run `kerno` or `kerno chat` to keep a conversation in one session. Use `/system <question>` to attach a fresh snapshot of system metrics and kernel bridge status to a question.
 
 3. **Immutable ISO Profile ([`archiso/kernoai-profile/`](archiso/kernoai-profile/)):**
    - `kerno-core.service`: Starts early during boot with `RefuseManualStop=yes` and `OOMScoreAdjust=-1000`.
@@ -94,8 +94,10 @@ kerno
 ```
 
 Inside the session, enter a message at the `kerno>` prompt. Use `/status` to read
-live metrics, `/clear` to start a fresh conversation, and `/exit` to leave. The live
-image uses an unprivileged `kerno` console session and does not enable SSH.
+live metrics, `/system <question>` to ask about those metrics, `/clear` to start a
+fresh conversation, and `/exit` to leave. System snapshots apply to a single
+request, keeping later turns short. The live image uses an unprivileged `kerno`
+console session and does not enable SSH.
 
 The terminal displays each part of the response as the model produces it. The
 local server loads the model once after boot and handles one generation at a
