@@ -17,11 +17,14 @@
 
 #define CHAT_URL "http://127.0.0.1:11435/v1/chat/completions"
 #define MAX_HISTORY_MESSAGES 16
+#define KERNO_IDENTITY "KernoAI is the local terminal assistant for Arch Linux."
 
 #define SYSTEM_INSTRUCTIONS \
-    "You are KernoAI, an Arch Linux assistant. Answer the latest message briefly in its language. " \
-    "For greetings, just greet back. Use live metrics when supplied. Do not invent facts or claim " \
-    "to run commands. Warn before destructive steps."
+    "You are KernoAI, the local Arch Linux terminal assistant. Use the latest user's language for the whole reply. " \
+    "Greet briefly. If asked who you are, give your name and role in one sentence. " \
+    "Answer directly in plain text. Put commands on separate lines without backticks. " \
+    "You cannot see files or run commands. Never invent live output. For real listings or paths, " \
+    "say you cannot see them and point to /ls or /pwd. Use supplied metrics. Warn before destructive commands."
 
 struct message {
     char *role;
@@ -282,9 +285,22 @@ struct chat_stream {
     char *answer;
     size_t len;
     size_t cap;
+    size_t rendered;
     int waiting;
     int done;
+    int header_shown;
+    int in_code_block;
 };
+
+static int wait_for_exit(pid_t child)
+{
+    int status;
+    pid_t waited;
+    do {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    return waited == child && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
 
 static void clear_waiting(struct chat_stream *stream)
 {
@@ -295,9 +311,57 @@ static void clear_waiting(struct chat_stream *stream)
     }
 }
 
+static int write_reply(struct chat_stream *stream, const char *text, size_t size)
+{
+    if (!size)
+        return 0;
+    if (!stream->header_shown) {
+        clear_waiting(stream);
+        fputs("\n\033[1;32mKernoAI\033[0m\n", stdout);
+        stream->header_shown = 1;
+    }
+    return fwrite(text, 1, size, stdout) == size ? 0 : -1;
+}
+
+static int render_reply(struct chat_stream *stream, int end_of_stream)
+{
+    static const char code_label_chars[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    while (stream->rendered < stream->len) {
+        const char *line = stream->answer + stream->rendered;
+        const char *newline = memchr(line, '\n', stream->len - stream->rendered);
+        size_t size = newline ? (size_t)(newline - line) : stream->len - stream->rendered;
+        size_t output_size = size + (newline != NULL);
+        int line_start = stream->rendered == 0 || line[-1] == '\n';
+        if (line_start && *line == '`') {
+            if (!newline && !end_of_stream)
+                break;
+            size_t ticks = strspn(line, "`");
+            if (ticks == 3 &&
+                (size == 3 || (!stream->in_code_block &&
+                               size - 3 == strspn(line + 3, code_label_chars)))) {
+                stream->in_code_block = !stream->in_code_block;
+                stream->rendered += output_size;
+                continue;
+            }
+            if (!stream->in_code_block && ticks <= 2 && size > 2 * ticks &&
+                memchr(line + ticks, '`', size - ticks) == line + size - ticks &&
+                strspn(line + size - ticks, "`") == ticks) {
+                if (write_reply(stream, line + ticks, size - 2 * ticks) < 0 ||
+                    (newline && write_reply(stream, newline, 1) < 0))
+                    return -1;
+                stream->rendered += output_size;
+                continue;
+            }
+        }
+        if (write_reply(stream, line, output_size) < 0)
+            return -1;
+        stream->rendered += output_size;
+    }
+    return fflush(stdout);
+}
+
 static int print_delta(struct chat_stream *stream, const char *text, size_t size)
 {
-    size_t start = stream->len;
     for (size_t i = 0; i < size; i++) {
         unsigned char c = (unsigned char)text[i];
         if ((c >= ' ' && c != 0x7f) || c == '\n' || c == '\t') {
@@ -305,15 +369,7 @@ static int print_delta(struct chat_stream *stream, const char *text, size_t size
                 return -1;
         }
     }
-    if (stream->len == start)
-        return 0;
-    if (start == 0) {
-        clear_waiting(stream);
-        fputs("\n\033[1;32mKernoAI\033[0m\n", stdout);
-    }
-    if (fwrite(stream->answer + start, 1, stream->len - start, stdout) != stream->len - start)
-        return -1;
-    return fflush(stdout);
+    return render_reply(stream, 0);
 }
 
 static int consume_event(struct chat_stream *stream, const char *line, size_t size)
@@ -326,7 +382,7 @@ static int consume_event(struct chat_stream *stream, const char *line, size_t si
         line++;
     if (strcmp(line, "[DONE]") == 0) {
         stream->done = 1;
-        return 0;
+        return render_reply(stream, 1);
     }
 
     struct json_object *event = json_tokener_parse(line);
@@ -410,23 +466,19 @@ static char *run_curl(const char *request)
     }
     free(line);
 
-    int status = 0;
-    pid_t waited;
-    do {
-        waited = waitpid(pid, &status, 0);
-    } while (waited < 0 && errno == EINTR);
+    int curl_result = wait_for_exit(pid);
+    failed |= render_reply(&stream, 1) != 0;
     clear_waiting(&stream);
-    if (stream.len)
+    if (stream.header_shown)
         fputs("\n\n", stdout);
 
-    int curl_result = waited == pid && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
-    if (!failed && curl_result == 0 && http_code == 200 && stream.done && stream.len)
+    if (!failed && curl_result == 0 && http_code == 200 && stream.done && stream.header_shown)
         return stream.answer;
     if (http_code == 503)
         fputs("kerno: the local model is loading or temporarily unavailable. Try again shortly.\n", stderr);
     else if (curl_result == 28)
         fputs("kerno: the local model request timed out.\n", stderr);
-    else if (stream.len)
+    else if (stream.header_shown)
         fputs("kerno: the model response was interrupted.\n", stderr);
     else
         fputs("kerno: no model response. Check that the local server is running.\n", stderr);
@@ -456,11 +508,32 @@ static void trim_history(struct message *history, size_t *count)
 static void print_help(void)
 {
     puts("Commands:\n"
+         "  /about              Show KernoAI's identity\n"
+         "  ls or /ls           List files in the current directory\n"
+         "  pwd or /pwd         Show the current directory path\n"
          "  /status             Show live system metrics\n"
          "  /system <question>  Ask with live system metrics\n"
          "  /clear              Clear conversation history\n"
          "  /help               Show this help\n"
-         "  /exit               Quit");
+         "  exit or /exit       Return to the shell");
+}
+
+static void run_local_command(const char *path, char *const args[])
+{
+    fflush(stdout);
+    pid_t child = fork();
+    if (child < 0) {
+        perror("kerno: fork");
+        return;
+    }
+    if (child == 0) {
+        execv(path, args);
+        perror(path);
+        _exit(127);
+    }
+    int status = wait_for_exit(child);
+    if (status != 0)
+        fprintf(stderr, "kerno: %s did not complete successfully.\n", args[0]);
 }
 
 static int chat(void)
@@ -485,9 +558,20 @@ static int chat(void)
         if (n < 0) { putchar('\n'); break; }
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = '\0';
         if (n == 0) continue;
-        if (!strcmp(line, "/exit") || !strcmp(line, "/quit")) break;
+        if (!strcmp(line, "exit") || !strcmp(line, "/exit") || !strcmp(line, "/quit")) break;
         if (!strcmp(line, "/help")) { print_help(); continue; }
+        if (!strcmp(line, "/about")) { puts(KERNO_IDENTITY); continue; }
         if (!strcmp(line, "/status")) { cmd_status(); continue; }
+        if (!strcmp(line, "ls") || !strcmp(line, "/ls")) {
+            char *const args[] = { "ls", "--quoting-style=shell-escape", NULL };
+            run_local_command("/usr/bin/ls", args);
+            continue;
+        }
+        if (!strcmp(line, "pwd") || !strcmp(line, "/pwd")) {
+            char *const args[] = { "pwd", NULL };
+            run_local_command("/usr/bin/pwd", args);
+            continue;
+        }
         if (!strcmp(line, "/clear")) {
             free_history(history + 1, count - 1);
             count = 1;

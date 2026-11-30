@@ -93,11 +93,16 @@ kerno status
 kerno
 ```
 
-Inside the session, enter a message at the `kerno>` prompt. Use `/status` to read
-live metrics, `/system <question>` to ask about those metrics, `/clear` to start a
-fresh conversation, and `/exit` to leave. System snapshots apply to a single
-request, keeping later turns short. The live image uses an unprivileged `kerno`
-console session and does not enable SSH.
+Inside the session, enter a message at the `kerno>` prompt. KernoAI answers in
+plain text and explains Arch Linux commands. `/about` shows its role. Type `ls`
+or `/ls` to see the real directory listing and `pwd` or `/pwd` to see the current
+path. These shortcuts show local output directly. The model cannot run shell
+commands or see the directory listing.
+
+Use `/status` to read live metrics, `/system <question>` to ask about them,
+`/clear` for a fresh conversation, or `exit` or `/exit` to return to the shell.
+System snapshots apply to a single request. The live image uses an unprivileged
+`kerno` console session and does not enable SSH.
 
 The terminal displays each part of the response as the model produces it. The
 local server loads the model once after boot and handles one generation at a
